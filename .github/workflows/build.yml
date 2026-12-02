@@ -21,7 +21,21 @@ jobs:
           unzip -o -q project.zip -d _p
           cp -r _p/receipt-scanner-apk/. .
           rm -rf _p
-          ls -la
+          # 예전 버전이 남긴 서명 키가 있으면 쓰지 않도록 지움
+          rm -f app/receipt.keystore
+
+      - name: Prepare signing key
+        id: sign
+        env:
+          KS_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          KS_PW: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$KS_B64" ] || [ -z "$KS_PW" ]; then
+            echo "::error title=서명 키 없음::Settings > Secrets and variables > Actions 에 SIGNING_KEYSTORE_B64 와 SIGNING_PASSWORD 를 등록하세요"
+            exit 1
+          fi
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          echo "SIGNING_KEYSTORE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
 
       - name: Download OCR engine
         id: ocr
@@ -35,8 +49,10 @@ jobs:
           cp package/tesseract-core-simd-lstm.wasm.js package/tesseract-core-lstm.wasm.js $T/
           curl -fsSL -o $T/lang/kor.traineddata https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/kor.traineddata
           curl -fsSL -o $T/lang/eng.traineddata https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata
+          # 받은 학습 데이터가 바뀌지 않았는지 확인
+          echo "6b85e11d9bbf07863b97b3523b1b112844c43e713df8b66418a081fd1060b3b2  $T/lang/kor.traineddata" | sha256sum -c -
+          echo "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2  $T/lang/eng.traineddata" | sha256sum -c -
           rm -rf package *.tgz
-          ls -la $T $T/lang
 
       - uses: actions/setup-java@v5
         with:
@@ -46,7 +62,6 @@ jobs:
       - name: Check Android SDK
         id: sdk
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
           ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
 
@@ -56,12 +71,16 @@ jobs:
 
       - name: Build APK
         id: gradle
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
           set -o pipefail
-          gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+          gradle assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk ReceiptScanner.apk
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk ReceiptScanner.apk
+          rm -f "$RUNNER_TEMP/release.p12"
 
       - uses: actions/upload-artifact@v5
         with:
@@ -78,7 +97,8 @@ jobs:
       - name: Report failure
         if: failure()
         run: |
-          echo "::error title=step results::unpack=${{ steps.unpack.outcome }} ocr=${{ steps.ocr.outcome }} sdk=${{ steps.sdk.outcome }} gradle=${{ steps.gradle.outcome }}"
+          rm -f "$RUNNER_TEMP/release.p12"
+          echo "::error title=step results::unpack=${{ steps.unpack.outcome }} sign=${{ steps.sign.outcome }} ocr=${{ steps.ocr.outcome }} sdk=${{ steps.sdk.outcome }} gradle=${{ steps.gradle.outcome }}"
           if [ -f build.log ]; then
             grep -E "error:|ERROR|FAILURE|What went wrong|Could not|e: |\.java:[0-9]+" build.log | head -15 | while IFS= read -r l; do echo "::error title=gradle::$l"; done
             tail -5 build.log | while IFS= read -r l; do echo "::error title=gradle-tail::$l"; done
