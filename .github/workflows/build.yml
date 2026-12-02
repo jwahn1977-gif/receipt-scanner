@@ -31,8 +31,8 @@ jobs:
           KS_PW: ${{ secrets.SIGNING_PASSWORD }}
         run: |
           if [ -z "$KS_B64" ] || [ -z "$KS_PW" ]; then
-            echo "::error title=서명 키 없음::Settings > Secrets and variables > Actions 에 SIGNING_KEYSTORE_B64 와 SIGNING_PASSWORD 를 등록하세요"
-            exit 1
+            echo "::warning title=서명 키 없음::임시(debug) 키로 서명합니다. 업데이트할 때마다 기존 앱을 지우고 다시 설치해야 합니다."
+            exit 0
           fi
           echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
           echo "SIGNING_KEYSTORE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
